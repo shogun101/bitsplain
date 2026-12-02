@@ -1,13 +1,13 @@
 # bitsplain
 
-Give Claude Code a link. Get a 40 second 8-bit explainer film, with a voiceover.
+Give Claude Code a link. Get a 30 second 8-bit explainer film, with a voiceover.
 
 ![One frame per line of an example film](examples/hello/sheet.png)
 
 ## What it does
 
 - Reads an article, an X post or a GitHub repo.
-- Writes a 40 second script. Every fact comes from the source.
+- Writes a 30 second script. Every fact comes from the source.
 - Casts it with 8-bit characters and draws every frame in code. No video model.
 - Adds a narrator, quiet sound effects and music.
 - Renders a vertical 1080x1920 MP4, ready to post.
