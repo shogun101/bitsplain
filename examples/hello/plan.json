@@ -1,0 +1,34 @@
+{
+  "title": "Why bread rises",
+  "topic": "Science",
+  "lines": [
+    "Every loaf of bread starts as a flat, heavy lump of dough.",
+    "Hidden inside it are billions of tiny living cells called yeast.",
+    "Yeast eats the sugar in the flour and breathes out gas.",
+    "That gas gets trapped in a stretchy web of gluten.",
+    "Millions of little bubbles push the dough up and up.",
+    "In a warm room, the dough can double in just one hour.",
+    "Scientists in the lab still study which yeast makes the best rise.",
+    "So next time you bite a fluffy slice, thank a fungus."
+  ],
+  "hi": ["bread", "billions", "yeast", "sugar", "gas", "gluten", "double", "one", "hour", "fungus"],
+  "music": "warm",
+  "cast": [
+    { "id": "baker", "type": "person", "hair": "hairBrown", "hairStyle": "bun", "skin": "skinDeep", "outfit": "tee", "color": "teal" },
+    { "id": "yeast", "type": "thing", "shape": "round", "color": "yellow", "what": "a yeast cell", "label": "YEAST" }
+  ],
+  "scenes": [
+    { "name": "kitchen", "first": 1, "last": 2, "set": "custom", "place": "a sunlit bakery kitchen, warm cream and wood", "action": "The baker slaps down a flat lump of dough; a yeast cell pops out of it." },
+    { "name": "inside", "first": 3, "last": 4, "set": "custom", "place": "inside the dough, soft beige caverns", "action": "Yeast gobbles sugar grains and puffs out bubbles that get caught in gluten strands." },
+    { "name": "rise", "first": 5, "last": 6, "set": "custom", "place": "a warm window ledge at golden hour", "action": "A bowl of dough swells up and up while a clock runs to one hour." },
+    { "name": "lab", "first": 7, "last": 8, "set": "lab", "place": "an AI lab with server racks", "action": "The baker in the lab looks at a giant yeast cell; a fluffy slice and the word FUNGUS." }
+  ],
+  "cues": [
+    { "line": 1, "word": "dough", "sound": "thud", "gain": 0.6 },
+    { "line": 2, "word": "yeast", "sound": "pop", "gain": 0.5 },
+    { "line": 3, "word": "gas", "sound": "whoosh", "gain": 0.4 },
+    { "line": 5, "word": "up", "sound": "swish", "gain": 0.5 },
+    { "line": 6, "word": "double", "sound": "pop", "gain": 0.6 },
+    { "line": 8, "word": "fungus", "sound": "thud", "gain": 0.7 }
+  ]
+}

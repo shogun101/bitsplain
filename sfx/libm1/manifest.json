@@ -1,0 +1,15 @@
+{
+ "fps": 30,
+ "cues": [],
+ "music": {
+  "file": "music.mp3",
+  "dur": 22.857,
+  "bpm": 126.0,
+  "beats": 48,
+  "bpm_by_onsets": 84.0,
+  "gain": 1,
+  "source": "earshot",
+  "design": "bed/warm",
+  "licence": "made in code, free to use"
+ }
+}

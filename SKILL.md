@@ -1,0 +1,43 @@
+---
+name: bitsplain
+description: Bitsplain a link. Turn any link into a 40 second vertical 8-bit explainer film with voiceover, drawn entirely in code. Works with articles, X posts and GitHub repositories (a repo is explained the way a senior engineer hands a codebase over). Use whenever someone shares a link or pastes text and wants an explainer video, a reel, a short, a "KT video" of a codebase, or says "explain this as a video", even if they never say "8-bit". Outputs a 1080x1920 MP4.
+---
+
+# Bitsplain
+
+You make a short film from a source. You write the words and the pictures; `scripts/film.js` records the voice, checks your scenes, and renders the MP4. No video model is used: every frame is drawn by code you write against a small pixel-art kit.
+
+A film is a folder. Make one per film, for example `./explainers/<short-name>/`. Call the script with its full path inside this skill's folder.
+
+## Needs
+
+- Node 18 or newer and `ffmpeg` on the PATH. If either is missing, say so and stop.
+- Voice (optional): an ElevenLabs key as `ELEVENLABS_API_KEY` in the environment or in a `.env` file in the film folder or the working directory. Without it the film has captions, sound effects and music, and no narrator. Never print the key. If there is no key, tell the user once that the film will be captions only and how to add one, then carry on.
+
+## The steps
+
+1. **Read the source.** A web page: fetch it and keep the article text. An X post: fetch it; if it will not load, ask the user to paste the text. A GitHub repo: read the README, the file tree, the manifest and the entry files (`gh` or the raw URLs). Pasted text is used as it is. Save what you read to `source.txt`.
+2. **Write `plan.json`**: the script, the cast and the scenes. Rules in [reference/script.md](reference/script.md). For a repository also follow [reference/repos.md](reference/repos.md).
+3. **Record the voice**: `node <skill>/scripts/film.js voice <folder>`. It prints every line with the frame each word is spoken on. Your scenes are timed against those words, so run this before you draw.
+4. **Draw the scenes**: one file per scene in `scenes/<name>.js`, each holding one function. The contract and the whole kit are in [reference/scenes.md](reference/scenes.md). Read it in full before writing the first scene. Scenes are independent of each other; if you can run subagents, give each one scene, the plan, the printed timing and that reference file.
+5. **Check**: `node <skill>/scripts/film.js check <folder>`. Fix everything it reports. Then open `sheet.png` and look at it: it shows one frame per line, taken about two thirds of the way through the line, so an event tied to a late word may not be on it. For a scene that looks weak, run `check <folder> <scene>` and open `sheet-<scene>.png` (six frames across the scene).
+6. **Render**: `node <skill>/scripts/film.js render <folder>`. It writes `film.mp4` and `poster.png`.
+7. **Report**: the path to the MP4, its length, whether it has a voice, and anything you replaced or could not do.
+
+## What to look for on the sheet
+
+Fix a scene and check again when you see any of these:
+
+- A character alone on a flat colour. Every scene needs a painted place, the cast, and one clear prop or number.
+- Two neighbouring lines with the same picture. Each line gets its own event.
+- Anything drawn in the top band (above y = 110). The spoken words are drawn there for you.
+- A cast member cut off by the frame edge. A person who is the subject under a third of the frame height, or a thing under a sixth.
+- A scene that fell back to the plain dark-blue screen. It threw an error; `check` says why.
+
+## Rules that do not bend
+
+- Every fact, number, name and quote comes from the source. Nothing is invented, and no real person is shown doing or saying something the source does not report.
+- A named public figure is only cast when their name is in the source text.
+- No em dashes or en dashes in the script. No emoji.
+- Sound stays far behind the narrator: at most 7 effects in a film, only the plain ones listed in the scene reference. The script enforces the levels; do not work around them.
+- The film is the user's to post. Do not add a watermark, a logo or a call to action unless asked.
