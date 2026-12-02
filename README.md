@@ -1,50 +1,61 @@
 # bitsplain
 
-A Claude Code skill that turns any link into a 40 second 8-bit explainer film, with voiceover. Articles, X posts and GitHub repos. A repo is explained the way a senior engineer hands a codebase over.
-
-No video model. Claude writes the script and draws every frame in code with a small pixel-art kit; one script records the voice and renders a 1080x1920 MP4.
+Give Claude Code a link. Get a 40 second 8-bit explainer film, with a voiceover.
 
 ![One frame per line of an example film](examples/hello/sheet.png)
 
+## What it does
+
+- Reads an article, an X post or a GitHub repo.
+- Writes a 40 second script. Every fact comes from the source.
+- Casts it with 8-bit characters and draws every frame in code. No video model.
+- Adds a narrator, quiet sound effects and music.
+- Renders a vertical 1080x1920 MP4, ready to post.
+
+Give it a repo and it explains the codebase like a senior engineer on your first day: the folders that matter, how a request moves through them, where to start reading.
+
 ## Install
+
+You need Node 18 or newer and `ffmpeg`.
 
 ```bash
 git clone https://github.com/shogun101/bitsplain ~/.claude/skills/bitsplain
 ```
 
-You need Node 18 or newer and `ffmpeg`.
-
 ## Use
 
-Open Claude Code and say:
+Open Claude Code and type:
 
 ```text
 bitsplain https://github.com/ollama/ollama
 ```
 
-A film takes a few minutes. You get `film.mp4` and `poster.png` in a folder of its own.
+A few minutes later you have `film.mp4` and `poster.png` in a folder of their own.
 
 ## Voice
 
-The narrator uses ElevenLabs. Put your key in the environment, or in a `.env` file where you run Claude Code:
+The narrator uses ElevenLabs with your own key. It is the only key bitsplain needs.
 
 ```bash
 export ELEVENLABS_API_KEY=your-key
 ```
 
-Without a key the film still renders, with captions, sound effects and music.
+No key? The film still renders, with captions, sound effects and music.
 
-## What is inside
+## Inside the repo
 
-- `SKILL.md` and `reference/`: how to write the script, cast the film and draw a scene.
-- `kit/`: the pixel-art kit (characters, 15 painted places, shapes, text).
-- `sfx/`: quiet sound effects and three music loops, all made in code.
-- `scripts/film.js`: `voice`, `check` and `render`. No npm packages.
-- `examples/hello/`: a small finished film folder to read.
+| Folder | What it holds |
+| --- | --- |
+| `SKILL.md`, `reference/` | How Claude writes the script, casts the film and draws a scene |
+| `kit/` | The pixel-art kit: characters, 15 painted places, shapes, text |
+| `sfx/` | Quiet sound effects and three music loops, all made in code |
+| `scripts/film.js` | Three commands: `voice`, `check`, `render`. No npm packages |
+| `examples/hello/` | A small finished film folder to read |
 
-## Rules it keeps
+## Two rules it keeps
 
-Every fact comes from the source. A public figure appears only if the source names them, and only doing what the source reports.
+- Every fact, number and name comes from the source.
+- A public figure appears only if the source names them, and only doing what the source reports.
 
 ## Licence
 
