@@ -34,13 +34,21 @@ A few minutes later you have `film.mp4` and `poster.png` in a folder of their ow
 
 ## Voice
 
-The narrator uses ElevenLabs with your own key. It is the only key bitsplain needs.
+Two narrators. Pick either.
+
+**Free, on your machine.** No key. One command, once (about 350 MB):
+
+```bash
+node ~/.claude/skills/bitsplain/scripts/voice-local.js --install
+```
+
+**ElevenLabs, with your own key.** The more expressive read:
 
 ```bash
 export ELEVENLABS_API_KEY=your-key
 ```
 
-No key? The film still renders, with captions, sound effects and music.
+With neither, the film still renders, with captions, sound effects and music.
 
 ## Inside the repo
 
@@ -50,6 +58,7 @@ No key? The film still renders, with captions, sound effects and music.
 | `kit/` | The pixel-art kit: characters, 15 painted places, shapes, text |
 | `sfx/` | Quiet sound effects and three music loops, all made in code |
 | `scripts/film.js` | Three commands: `voice`, `check`, `render`. No npm packages |
+| `scripts/voice-local.js` | The free narrator (Kokoro, open source), installed on demand |
 | `examples/hello/` | A small finished film folder to read |
 
 ## Two rules it keeps

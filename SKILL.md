@@ -12,7 +12,7 @@ A film is a folder. Make one per film, for example `./explainers/<short-name>/`.
 ## Needs
 
 - Node 18 or newer and `ffmpeg` on the PATH. If either is missing, say so and stop.
-- Voice (optional): an ElevenLabs key as `ELEVENLABS_API_KEY` in the environment or in a `.env` file in the film folder or the working directory. Without it the film has captions, sound effects and music, and no narrator. Never print the key. If there is no key, tell the user once that the film will be captions only and how to add one, then carry on.
+- Voice, in this order: an ElevenLabs key as `ELEVENLABS_API_KEY` (in the environment, or in a `.env` file in the film folder or the working directory) gives the best narrator. With no key, `film.js voice` uses the free local narrator if it is installed, and prints a one-line install command if it is not (`node <skill>/scripts/voice-local.js --install`, about 350 MB, once). With neither, the film has captions, sound effects and music. Never print the key. If the film will be captions only, tell the user once how to get a voice (the install command, or a key), then carry on.
 
 ## The steps
 

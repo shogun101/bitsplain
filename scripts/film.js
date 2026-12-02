@@ -3,17 +3,20 @@
 // checks and renders them. Plain Node 18+, no npm packages; ffmpeg on PATH for rendering.
 // Ported from the web pipeline: lib/fast.ts, lib/timing.ts, app/api/generate/route.ts, lib/check.ts, components/Player.tsx.
 "use strict";
-const fs = require("fs"), path = require("path"), vm = require("vm"), zlib = require("zlib"), { spawn, spawnSync } = require("child_process");
+const fs = require("fs"), path = require("path"), vm = require("vm"), zlib = require("zlib"), os = require("os"), { spawn, spawnSync } = require("child_process");
+const { Worker, isMainThread, parentPort, workerData } = require("worker_threads");
 
 const HELP = `film.js: voice, check and render an 8-bit explainer film from a folder.
 
   node film.js voice  <dir> [--no-voice]          narrate plan.json lines -> voice.mp3 + timing.json, print word frames
   node film.js check  <dir> [scene]               run every scene (or one), write film.code.js and sheet.png (sheet-<scene>.png)
-  node film.js render <dir> [--plain] [--out f]   check, then render <dir>/film.mp4 (1080x1920, 30 fps) and poster.png
+  node film.js render <dir> [--plain] [--out f] [--jobs N]
+                                                  check, then render <dir>/film.mp4 (1080x1920, 30 fps) and poster.png
 
 The folder holds plan.json and scenes/<name>.js (one function per scene).
 Voice key: ELEVENLABS_API_KEY from the environment, else <dir>/.env, else ./.env. Without one the timing is estimated.
---plain renders hard pixels only, without the bloom and vignette finish. VOICE_MODEL overrides the voice model (eleven_v4).`;
+--plain renders hard pixels only, without the bloom and vignette finish. --jobs N draws and encodes the film in N parallel segments (default: half the cores).
+VOICE_MODEL overrides the voice model (eleven_v4).`;
 
 const ROOT = path.join(__dirname, "..");
 const KIT = path.join(ROOT, "kit"), SFX = path.join(ROOT, "sfx");
@@ -169,8 +172,16 @@ async function cmdVoice(dir, flags) {
       const v = await elevenlabs(key, plan.lines);
       fs.writeFileSync(path.join(dir, "voice.mp3"), v.audio);
       T = Object.assign(v.timing, { voice: true, rate: RATE });
-    } catch (e) { console.log(`Voice failed (${e && e.message || e}); using the estimated timing instead.`); }
-  } else if (!flags["no-voice"]) console.log("No ELEVENLABS_API_KEY found; using the estimated timing (captions only).");
+    } catch (e) { console.log(`ElevenLabs failed (${e && e.message || e}); trying the free local voice.`); }
+  }
+  // no key, or the service failed: the free narrator that runs on this machine (voice-local.js), if it is installed
+  if (!T && !flags["no-voice"]) {
+    try {
+      const r = await require("./voice-local.js").speakLocal(plan.lines, { out: path.join(dir, "voice.mp3") });
+      if (r) { T = Object.assign(build(r.words, plan.lines, r.lineEnds), { voice: true, rate: r.rate }); console.log(`Narrated with the free local voice (${r.engine}, ${r.voice}).`); }
+      else console.log("No ELEVENLABS_API_KEY and no local voice installed; using the estimated timing (captions only).");
+    } catch (e) { console.log(`The local voice failed (${e && e.message || e}); using the estimated timing (captions only).`); }
+  }
   if (!T) { T = Object.assign(estimate(plan.lines), { voice: false, rate: 1 }); try { fs.unlinkSync(path.join(dir, "voice.mp3")); } catch { /* none */ } }
   fs.writeFileSync(path.join(dir, "timing.json"), JSON.stringify(T));
   console.log(`total ${(T.frames / FPS).toFixed(2)} s, ${T.frames} frames, voice ${T.voice ? "yes" : "no"}`);
@@ -238,7 +249,9 @@ function loadScenes(dir, plan) {
 function makeFilm(code, T) {
   const bad = {}, read = (f) => fs.readFileSync(path.join(KIT, f), "utf8");
   const ctx = vm.createContext({ T: JSON.parse(JSON.stringify(T)), Uint8ClampedArray, Uint8Array, Uint32Array, Float32Array, Int32Array, PIXEL_W: W, PIXEL_H: H, __bad: (n, e) => { if (!(n in bad)) bad[n] = e; } });
-  vm.runInContext(`${read("pixel.js")}\n${read("pixel-shapes.js")}\n${read("pixel-places.js")}\nP.bind(T);\n${code}\nvar __draw = function (f) { P.begin(); scene(f, T, P); };`, ctx, { timeout: 10000 });
+  // builtins bound once as script constants: a bare Math inside a vm context is looked up through the sandbox on every
+  // call, which made drawing several times slower; the objects are the same, so the pixels are too
+  vm.runInContext(`const { Math, Object, Array, Number, String, JSON, Map, Set } = globalThis;\n${read("pixel.js")}\n${read("pixel-shapes.js")}\n${read("pixel-places.js")}\nP.bind(T);\n${code}\nvar __draw = function (f) { P.begin(); scene(f, T, P); };`, ctx, { timeout: 10000 });
   const buf = vm.runInContext("P.buf", ctx), draw = vm.runInContext("__draw", ctx);
   return {
     bad,
@@ -377,14 +390,28 @@ function runCheck(dir, only, { sheets = true, quiet = false } = {}) {
 // ---------- render ----------
 function hasFfmpeg() { const r = spawnSync("ffmpeg", ["-hide_banner", "-version"], { stdio: "ignore" }); return !r.error && r.status === 0; }
 
-// gainDb null = the measuring pass: audio only, no video input, loudness printed by ebur128
-function ffmpegArgs(dir, T, sound, plain, out, gainDb) {
+// the finish, after runner.html: hard pixels, one blurred copy added back as light, a soft vignette. The glow is worked out on
+// the 360x640 frame (a blur of sigma 7 there is sigma 21 at 1080x1920), then the frame is scaled up with hard pixels and the
+// vignette goes on at full size: the same picture as finishing at 1080x1920, for a fraction of the work.
+const FINISH = "[0:v]format=gbrp,split[a][b];[b]gblur=sigma=7[bl];[a][bl]blend=all_mode=addition:all_opacity=0.22,scale=1080:1920:flags=neighbor,format=gbrp,vignette=angle=PI/6,format=yuv420p[v]";
+const PLAIN = "[0:v]scale=1080:1920:flags=neighbor,format=yuv420p[v]";
+
+// x264 at "veryfast", crf 16: on this flat, upscaled pixel art it is within about 1.5 dB of "medium" at crf 18, for far
+// less work. (The Mac's hardware encoder was tried: at twice the size it still looked clearly worse on the glow.)
+const CODEC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16"];
+
+// one segment: raw frames on stdin, the finish, encoded video only
+function segmentArgs(plain, threads, file) {
+  return ["-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${W}x${H}`, "-r", String(FPS), "-i", "pipe:0",
+    "-filter_complex_threads", String(threads), "-filter_complex", plain ? PLAIN : FINISH, "-map", "[v]", ...CODEC, "-threads", String(threads), "-pix_fmt", "yuv420p", "-r", String(FPS), file];
+}
+
+// gainDb null = the measuring pass: audio only, no video input, loudness printed by ebur128.
+// Otherwise the segments listed in `list` are joined as they are and the sound is mixed under them.
+function ffmpegArgs(dir, T, sound, list, out, gainDb) {
   const measure = gainDb === null, D = T.frames / FPS;
-  const args = measure ? ["-hide_banner", "-nostats"] : ["-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${W}x${H}`, "-r", String(FPS), "-i", "pipe:0"];
-  // the finish, after runner.html: hard pixels, one blurred copy added back as light, a soft vignette
-  const v = plain ? "[0:v]scale=1080:1920:flags=neighbor,format=yuv420p[v]"
-    : "[0:v]scale=1080:1920:flags=neighbor,format=gbrp,split[a][b];[b]gblur=sigma=21[bl];[a][bl]blend=all_mode=addition:all_opacity=0.22,vignette=angle=PI/6,format=yuv420p[v]";
-  const graph = measure ? [] : [v], mix = []; let k = measure ? 0 : 1;
+  const args = measure ? ["-hide_banner", "-nostats"] : ["-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", list];
+  const graph = [], mix = []; let k = measure ? 0 : 1;
   if (T.voice) { args.push("-i", path.join(dir, "voice.mp3")); graph.push(`[${k}:a]atempo=${RATE}[a${k}]`); mix.push(`[a${k}]`); k++; }
   for (const c of sound ? sound.cues : []) {
     args.push("-i", c.file);
@@ -396,39 +423,80 @@ function ffmpegArgs(dir, T, sound, plain, out, gainDb) {
   }
   if (mix.length) graph.push(`${mix.join("")}amix=inputs=${mix.length}:normalize=0:duration=longest,alimiter=limit=0.89:level=0,${measure ? "ebur128" : `volume=${gainDb.toFixed(2)}dB,alimiter=limit=0.84:level=0`},apad=whole_dur=${D.toFixed(3)},atrim=end=${D.toFixed(3)}[aout]`);
   if (measure) { if (mix.length) args.push("-filter_complex", graph.join(";"), "-map", "[aout]", "-f", "null", "-"); return { args, audio: mix.length > 0 }; }
-  args.push("-filter_complex", graph.join(";"), "-map", "[v]");
+  if (mix.length) args.push("-filter_complex", graph.join(";"));
+  args.push("-map", "0:v", "-c:v", "copy");
   if (mix.length) args.push("-map", "[aout]", "-c:a", "aac", "-b:a", "160k");
-  args.push("-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-r", String(FPS), "-t", D.toFixed(3), "-movflags", "+faststart", out);
+  args.push("-t", D.toFixed(3), "-movflags", "+faststart", out);
   return { args, audio: mix.length > 0 };
+}
+
+// run ffmpeg to the end; resolves with its exit code and stderr
+const ffmpegRun = (args) => new Promise((res) => { const p = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] }); let err = ""; p.stderr.on("data", (d) => { err += d; }); p.on("close", (code) => res({ code, err })); p.on("error", (e) => res({ code: -1, err: e.message })); });
+const ffmpegFail = (r) => fail(`ffmpeg failed: ${r.err.trim().split("\n").slice(-3).join(" | ") || `exit code ${r.code}`}`);
+
+// ---------- drawing on several threads ----------
+// A scene is pure in its frame number, so the film is cut into one run of frames per thread. Each thread builds its own vm,
+// paints only the backdrops its run needs, and pipes its frames into its own ffmpeg, which applies the finish and encodes one
+// segment. The segments are then joined without re-encoding, with the sound mixed in.
+function segmentWorker() {
+  const { code, T, from, to, args } = workerData, film = makeFilm(code, T);
+  const ff = spawn("ffmpeg", args, { stdio: ["pipe", "ignore", "pipe"] });
+  let err = ""; ff.stderr.on("data", (d) => { err += d; });
+  const closed = new Promise((res) => ff.on("close", res));
+  ff.stdin.on("error", () => { /* ffmpeg exited early; its stderr says why */ });
+  (async () => {
+    for (let f = from; f < to && ff.exitCode === null; f++) {
+      if (!ff.stdin.write(film.frame(f))) await new Promise((r) => { const go = () => { ff.stdin.off("drain", go); ff.off("close", go); r(); }; ff.stdin.on("drain", go); ff.on("close", go); });
+    }
+    ff.stdin.end();
+    parentPort.postMessage({ code: await closed, err, bad: film.bad });
+  })();
+}
+
+function startSegments(code, T, plain, jobs, tmp) {
+  const n = Math.max(1, Math.min(jobs, T.frames)), threads = Math.max(1, Math.round(os.cpus().length / n));
+  return Array.from({ length: n }, (_, i) => {
+    const from = Math.round((T.frames * i) / n), to = Math.round((T.frames * (i + 1)) / n), file = path.join(tmp, `seg${i}.mp4`);
+    const w = new Worker(__filename, { workerData: { code, T, from, to, args: segmentArgs(plain, threads, file) } });
+    const done = new Promise((res) => { w.once("message", res); w.once("error", (e) => res({ code: -1, err: String(e && e.message || e), bad: {} })); });
+    return { file, done, stop: () => w.terminate() };
+  });
 }
 
 async function cmdRender(dir, flags) {
   if (!hasFfmpeg()) fail("ffmpeg is not on PATH; install it (brew install ffmpeg) and run render again.");
-  const { plan, T, film, failed, report, sound } = runCheck(dir, null, { sheets: false });
   const out = path.resolve(flags.out || path.join(dir, "film.mp4"));
-  // the mix is measured once, then lifted to -14 LUFS as a whole, so the voice-to-sound balance is untouched
-  let gainDb = 0;
-  const probe = ffmpegArgs(dir, T, sound, true, out, null);
-  if (probe.audio) { const m = (spawnSync("ffmpeg", probe.args, { encoding: "utf8" }).stderr || "").match(/I:\s+(-?[\d.]+) LUFS(?![\s\S]*I:\s+-?[\d.]+ LUFS)/); if (m && Number(m[1]) > -60) gainDb = Math.max(-12, Math.min(20, -14 - Number(m[1]))); }
-  const { args, audio } = ffmpegArgs(dir, T, sound, !!flags.plain, out, gainDb);
-  const t0 = Date.now(), ff = spawn("ffmpeg", args, { stdio: ["pipe", "ignore", "pipe"] });
-  let err = ""; ff.stderr.on("data", (d) => { err += d; });
-  const done = new Promise((res) => ff.on("close", res));
-  ff.stdin.on("error", () => { /* ffmpeg exited early; its stderr says why */ });
-  for (let f = 0; f < T.frames; f++) {
-    if (ff.exitCode !== null) break;
-    if (!ff.stdin.write(film.frame(f))) await new Promise((r) => ff.stdin.once("drain", r));
+  const jobs = flags.jobs ? Math.floor(Number(flags.jobs)) : Math.ceil(os.cpus().length / 2);   // each segment's ffmpeg uses the rest
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bitsplain-"));
+  let segs = [];
+  try {
+    const { T, code, film, failed, report, sound } = runCheck(dir, null, { sheets: false });
+    const t0 = Date.now();
+    segs = startSegments(code, T, !!flags.plain, jobs, tmp);
+    // the mix is measured once, then lifted to -14 LUFS as a whole, so the voice-to-sound balance is untouched
+    let gainDb = 0;
+    const probe = ffmpegArgs(dir, T, sound, null, out, null);
+    if (probe.audio) { const m = (await ffmpegRun(probe.args)).err.match(/I:\s+(-?[\d.]+) LUFS(?![\s\S]*I:\s+-?[\d.]+ LUFS)/); if (m && Number(m[1]) > -60) gainDb = Math.max(-12, Math.min(20, -14 - Number(m[1]))); }
+    for (const r of await Promise.all(segs.map((s) => s.done))) {
+      if (r.code !== 0) ffmpegFail(r);
+      for (const n in r.bad) if (!(n in film.bad)) film.bad[n] = r.bad[n];
+    }
+    const list = path.join(tmp, "list.txt");
+    fs.writeFileSync(list, segs.map((s) => `file '${s.file.replace(/'/g, "'\\''")}'\n`).join(""));
+    const { args, audio } = ffmpegArgs(dir, T, sound, list, out, gainDb);
+    const r = await ffmpegRun(args);
+    if (r.code !== 0) ffmpegFail(r);
+    fs.writeFileSync(path.join(dir, "poster.png"), png(film.frame(Math.round(T.frames * 0.3)), W, H));
+    const fell = Object.keys(film.bad).concat(failed.filter((n) => !(n in film.bad)));
+    console.log(`rendered ${out}`);
+    console.log(`${(T.frames / FPS).toFixed(2)} s, ${(fs.statSync(out).size / 1048576).toFixed(1)} MB, in ${((Date.now() - t0) / 1000).toFixed(1)} s (${((Date.now() - t0) / T.frames).toFixed(1)} ms a frame)`);
+    console.log(`voice ${T.voice ? "yes" : "no"}, ${sound ? sound.cues.length : 0} effects, music ${sound && sound.music ? sound.music.name : "none"}${audio ? "" : ", silent"}${flags.plain ? ", plain finish" : ""}`);
+    console.log(`poster ${path.join(dir, "poster.png")}`);
+    if (fell.length) console.log(`fell back to the plain scene: ${[...new Set(fell)].map((n) => `${n} (${film.bad[n] || report[n][0]})`).join("; ")}`);
+  } finally {
+    await Promise.all(segs.map((s) => s.stop()));
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
-  ff.stdin.end();
-  const code = await done;
-  if (code !== 0) fail(`ffmpeg failed: ${err.trim().split("\n").slice(-3).join(" | ") || `exit code ${code}`}`);
-  fs.writeFileSync(path.join(dir, "poster.png"), png(film.frame(Math.round(T.frames * 0.3)), W, H));
-  const fell = Object.keys(film.bad).concat(failed.filter((n) => !(n in film.bad)));
-  console.log(`rendered ${out}`);
-  console.log(`${(T.frames / FPS).toFixed(2)} s, ${(fs.statSync(out).size / 1048576).toFixed(1)} MB, in ${((Date.now() - t0) / 1000).toFixed(1)} s (${((Date.now() - t0) / T.frames).toFixed(1)} ms a frame)`);
-  console.log(`voice ${T.voice ? "yes" : "no"}, ${sound ? sound.cues.length : 0} effects, music ${sound && sound.music ? sound.music.name : "none"}${audio ? "" : ", silent"}${flags.plain ? ", plain finish" : ""}`);
-  console.log(`poster ${path.join(dir, "poster.png")}`);
-  if (fell.length) console.log(`fell back to the plain scene: ${[...new Set(fell)].map((n) => `${n} (${film.bad[n] || report[n][0]})`).join("; ")}`);
 }
 
 // ---------- cli ----------
@@ -437,6 +505,7 @@ async function main() {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--out") flags.out = argv[++i];
+    else if (a === "--jobs") { flags.jobs = argv[++i]; if (!(Number(flags.jobs) >= 1)) fail("--jobs needs a whole number of 1 or more."); }
     else if (a === "--plain" || a === "--no-voice") flags[a.slice(2)] = true;
     else if (a === "-h" || a === "--help") flags.help = true;
     else if (a.startsWith("--")) fail(`Unknown option ${a}; see node film.js --help.`);
@@ -449,9 +518,11 @@ async function main() {
   const dir = path.resolve(dirArg);
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) fail(`${dir} is not a folder.`);
   if (flags.out && cmd !== "render") fail("--out only works with render.");
+  if (flags.jobs && cmd !== "render") fail("--jobs only works with render.");
   if (cmd === "voice") return cmdVoice(dir, flags);
   if (cmd === "check") { const r = runCheck(dir, sceneArg); if (r.failed.length) process.exitCode = 1; return; }
   return cmdRender(dir, flags);
 }
 
-main().catch((e) => { console.error(e instanceof Fail ? e.message : e && e.stack || e); process.exitCode = 1; });
+if (!isMainThread) segmentWorker();
+else main().catch((e) => { console.error(e instanceof Fail ? e.message : e && e.stack || e); process.exitCode = 1; });
