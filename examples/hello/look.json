@@ -1,0 +1,18 @@
+{
+  "mood": "newsroom",
+  "colours": "charcoal, cream paper and red accents",
+  "music": "tense",
+  "lead": {
+    "hair": "hairBlond",
+    "hairStyle": "short",
+    "skin": "skinPale",
+    "outfit": "suit",
+    "color": "pink",
+    "glasses": false,
+    "beard": false
+  },
+  "hook": "a shelf that fills with boxes",
+  "open": "the ready-made set lab",
+  "surface": "a workshop pegboard: pale wood with rows of holes",
+  "flow": "a drop of water moving through glass tubes"
+}

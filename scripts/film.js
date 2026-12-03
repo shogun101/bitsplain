@@ -6,8 +6,9 @@
 const fs = require("fs"), path = require("path"), vm = require("vm"), zlib = require("zlib"), os = require("os"), { spawn, spawnSync } = require("child_process");
 const { Worker, isMainThread, parentPort, workerData } = require("worker_threads");
 
-const HELP = `film.js: voice, check and render an 8-bit explainer film from a folder.
+const HELP = `film.js: look, voice, check and render an 8-bit explainer film from a folder.
 
+  node film.js look   <dir>                       draw this film's look from source.txt: mood, lead, places (look.json)
   node film.js voice  <dir> [--no-voice]          narrate plan.json lines -> voice.mp3 + timing.json, print word frames
   node film.js check  <dir> [scene]               run every scene (or one), write film.code.js and sheet.png (sheet-<scene>.png)
   node film.js render <dir> [--plain] [--out f] [--jobs N]
@@ -45,6 +46,60 @@ const ident = (s) => { const v = String(s).toLowerCase().replace(/[^a-z]/g, "") 
 const oneOf = (v, list, d) => (list.includes(v ?? "") ? v : d);
 const norm = (w) => String(w).toLowerCase().replace(/[^a-z0-9]/g, "");
 const sceneOf = (plan, n) => plan.scenes.findIndex((s) => n >= s.first && n <= s.last);
+
+// ---------- the look card ----------
+// Two films must not look alike, even when they are made weeks apart by different people. So the look is not left to taste:
+// it is drawn from the source itself. The same source always gets the same card; two sources almost never share one.
+const LOOKS = {
+  mood: [
+    ["golden afternoon", "amber walls, honey light, long shadows", "warm"], ["neon night", "deep violet and magenta with cyan signs", "chip"],
+    ["cool early morning", "pale blue and mint, soft white light", "warm"], ["sunset", "coral, peach and plum sky", "warm"],
+    ["rainy evening", "slate blue and teal, wet reflections, yellow windows", "tense"], ["arcade", "black with hot pink, lime and electric blue", "chip"],
+    ["pastel day", "lilac, butter yellow and baby blue", "chip"], ["newsroom", "charcoal, cream paper and red accents", "tense"],
+    ["desert noon", "sand, terracotta and turquoise", "warm"], ["winter night", "navy, ice white and warm orange lamps", "tense"],
+    ["forest morning", "moss green, bark brown and pale gold light", "warm"], ["seaside", "aqua, sand and white with red stripes", "chip"],
+    ["candy shop", "bubblegum pink, mint and cream", "chip"], ["old library", "oak brown, bottle green and brass", "warm"],
+  ],
+  hair: ["hairDark", "hairBrown", "hairBlond", "hairRed", "hairGrey"],
+  hairStyle: ["short", "long", "bun", "curly", "cap", "afro", "swoop", "crop", "slick", "messy"],
+  skin: ["skin", "skinDeep", "skinPale"],
+  outfit: ["shirt", "tee", "hoodie", "jacket", "suit"],
+  color: ["orange", "red", "blue", "green", "purple", "pink", "yellow", "teal", "white", "brown"],
+  hook: ["a counter that runs on a big board", "a tower of blocks that grows past the top of the frame", "a crowd of small people pouring in from both sides",
+    "a shelf that fills with boxes", "a map whose lights switch on one by one", "a scoreboard whose digits flip", "a jar that fills with stars", "a gauge whose needle climbs into the red"],
+  open: ["a garage workshop", "a rooftop at dusk", "a library reading room", "a server room", "a corner cafe", "a train carriage", "an attic studio",
+    "a harbour dock", "a greenhouse", "a night market stall", "the ready-made set classroom", "the ready-made set office", "the ready-made set lab"],
+  surface: ["a chalkboard: dark green, chalk-white lines and smudges", "graph paper: cream with pale blue squares", "a corkboard: tan cork, pins and string",
+    "a whiteboard: white, with marker colours", "a cutting mat: teal with white ruler marks", "a terminal screen: black with green phosphor scanlines",
+    "an old plan on paper: sepia with brown ink", "a neon grid: black with magenta lines running to a horizon", "a subway map: white with thick coloured lines",
+    "a town seen from above: blocks, roads and parks", "a workshop pegboard: pale wood with rows of holes", "the ready-made set blueprint (navy grid)"],
+  flow: ["a glowing packet with a trail", "a paper plane", "a ball rolling through a pipe", "a parcel on a conveyor belt", "a little train car on a track", "a baton passed from hand to hand", "a drop of water moving through glass tubes"],
+};
+function lookCard(text) {
+  let h = 2166136261; for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  const pick = (list, salt) => { let x = (h ^ Math.imul(salt + 1, 2654435761)) >>> 0; x ^= x >>> 15; x = Math.imul(x, 2246822519) >>> 0; x ^= x >>> 13; return list[(x >>> 0) % list.length]; };
+  const m = pick(LOOKS.mood, 1);
+  return {
+    mood: m[0], colours: m[1], music: m[2],
+    lead: { hair: pick(LOOKS.hair, 2), hairStyle: pick(LOOKS.hairStyle, 3), skin: pick(LOOKS.skin, 4), outfit: pick(LOOKS.outfit, 5), color: pick(LOOKS.color, 6), glasses: pick([false, false, true], 7), beard: pick([false, false, false, true], 8) },
+    hook: pick(LOOKS.hook, 9), open: pick(LOOKS.open, 10), surface: pick(LOOKS.surface, 11), flow: pick(LOOKS.flow, 12),
+  };
+}
+function cmdLook(dir) {
+  const read = (f) => { try { return fs.readFileSync(path.join(dir, f), "utf8"); } catch { return ""; } };
+  const text = (read("source.txt") || read("plan.json")).slice(0, 20000).trim();
+  if (!text) fail(`Save what you read to ${path.join(dir, "source.txt")} first; the look is drawn from it.`);
+  const c = lookCard(text);
+  fs.writeFileSync(path.join(dir, "look.json"), JSON.stringify(c, null, 2));
+  console.log(`The look of this film (saved to look.json). Use it as given unless the source itself says otherwise.`);
+  console.log(`  mood      ${c.mood}: ${c.colours}. Paint every custom place in these colours.`);
+  console.log(`  music     ${c.music}`);
+  console.log(`  lead      a person the source does not describe looks like this: ${JSON.stringify(c.lead)}`);
+  console.log(`  hook      the opening number or claim is shown as ${c.hook}`);
+  console.log(`  opening   the first and last scenes are set in ${c.open}`);
+  console.log(`  surface   (a codebase) the parts stand on ${c.surface}`);
+  console.log(`  flow      (a codebase) the data that travels is ${c.flow}`);
+}
 
 // ---------- plan ----------
 function loadPlan(dir) {
@@ -398,6 +453,13 @@ function runCheck(dir, only, { sheets = true, quiet = false } = {}) {
       console.log(`${probs.length ? (report[n].length ? "FAIL" : "WARN") : "OK  "} ${n} (lines ${s.first}-${s.last})${ms[n] != null ? `, ${ms[n].toFixed(1)} ms/frame` : ""}`);
       probs.forEach((p) => console.log(`     - ${p}`));
     }
+    // ready-made places are painted once and look the same in every film, so a film built mostly from them looks like the last one
+    if (!target) {
+      const ready = plan.scenes.filter((x) => x.set !== "custom"), grid = ready.filter((x) => x.set === "blueprint").length;
+      if (ready.length > Math.max(2, Math.floor(plan.scenes.length / 2))) console.log(`WARN look: ${ready.length} of ${plan.scenes.length} scenes use a ready-made set. Those look the same in every film; paint more places yourself in this film's colours (node film.js look).`);
+      if (grid > 1) console.log(`WARN look: ${grid} scenes use the blueprint grid. Keep it to one, or use the surface on this film's look card.`);
+      if (!fs.existsSync(path.join(dir, "look.json"))) console.log("WARN look: no look.json. Run node film.js look <dir> and follow it, so this film does not look like the last one.");
+    }
     if (plan.cues.length || cueWarn.length) console.log(`sound: ${sound ? `${sound.cues.length} of ${plan.cues.length} cues kept` : "no sound library"}`);
     cueWarn.forEach((p) => console.log(`     - ${p}`));
     if (sheetPath) console.log(`sheet: ${sheetPath}`);
@@ -534,12 +596,13 @@ async function main() {
   }
   const [cmd, dirArg, sceneArg] = pos;
   if (flags.help || !cmd) { console.log(HELP); return; }
-  if (!["voice", "check", "render"].includes(cmd)) fail(`Unknown command "${cmd}"; use voice, check or render.`);
+  if (!["look", "voice", "check", "render"].includes(cmd)) fail(`Unknown command "${cmd}"; use look, voice, check or render.`);
   if (!dirArg) fail(`Give the film folder: node film.js ${cmd} <dir>.`);
   const dir = path.resolve(dirArg);
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) fail(`${dir} is not a folder.`);
   if (flags.out && cmd !== "render") fail("--out only works with render.");
   if (flags.jobs && cmd !== "render") fail("--jobs only works with render.");
+  if (cmd === "look") return cmdLook(dir);
   if (cmd === "voice") return cmdVoice(dir, flags);
   if (cmd === "check") { const r = runCheck(dir, sceneArg); if (r.failed.length) process.exitCode = 1; return; }
   return cmdRender(dir, flags);

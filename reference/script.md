@@ -30,14 +30,20 @@ A 35 to 45 second explainer of the source's single most interesting idea.
 
 ## Art direction
 
-Pick a mood before the cast, and a different one from the last film you made in this session, so two films never look alike: a warm golden afternoon, a neon night, a cool early morning, a sunset, a rainy evening, an arcade, a pastel day, a newsroom, a desert noon, a winter night. Custom places are painted in the mood's colours. `music` follows the mood: `chip` (bright), `warm` (soft), `tense` (serious).
+Every film must look like no other film, including films made on other days by other people. So the look is not yours to pick: `film.js look` draws it from the source and prints a card (also saved as `look.json`).
+
+- **Mood and colours**: paint every custom place in the card's colours. `music` is the card's.
+- **Lead**: a person the source does not describe gets the card's hair, style, skin, outfit and colour. A second undescribed person must differ from the first in hair, outfit and colour.
+- **Hook**: show the opening number or claim the way the card says. A counter on a board is only one of eight ways.
+- **Opening**: set the first and last scenes where the card says.
+- The source wins over the card: a person it describes looks as described, and a real place it names is that place.
 
 ## The cast
 
 1 to 3 members (up to 6 for a repository), each with a short lowercase `id` (lead, rival, helper). The cast is who the film is about, so it must fit this source and no other.
 
 - **A public figure named in the source**: `{ "id": "...", "type": "famous", "who": "<key>" }`. Keys: altman, amodei, musk, trump, zuckerberg, bezos, jobs, gates, huang, nadella, pichai, cook, biden, obama, swift. They appear as friendly 8-bit caricatures. Their name must appear in the source text; never guess who an author resembles. Show only what the source says they did or said.
-- **Any other person**: `{ "type": "person", "hair": "hairDark|hairBrown|hairBlond|hairRed|hairGrey", "hairStyle": "short|long|bun|curly|bald|cap|afro|swoop|crop|slick|messy|balding", "skin": "skin|skinDeep|skinPale", "outfit": "shirt|suit|tee|hoodie|jacket", "color": "<ramp>", "glasses": false, "beard": false }`. Dress them for who they are in the source (a founder in a hoodie, a banker in a suit). With no hint, vary them: do not reuse the last film's look.
+- **Any other person**: `{ "type": "person", "hair": "hairDark|hairBrown|hairBlond|hairRed|hairGrey", "hairStyle": "short|long|bun|curly|bald|cap|afro|swoop|crop|slick|messy|balding", "skin": "skin|skinDeep|skinPale", "outfit": "shirt|suit|tee|hoodie|jacket", "color": "<ramp>", "glasses": false, "beard": false }`. Dress them for who they are in the source (a founder in a hoodie, a banker in a suit). With no hint, use the look card.
 - **A thing** (a company, an app, a model, a market, a file, a planet) becomes a character with a face: `{ "type": "thing", "shape": "square|tall|wide|round", "color": "<ramp>", "what": "what it is, 2 or 3 words", "label": "optional, 1 or 2 words under it" }`.
 - Ramps: orange, red, blue, green, purple, navy, pink, yellow, teal, white, grey, brown, dark.
 - Never cast a generic robot or a generic child unless the source is about one. Never cast animals unless the source is about them.
@@ -49,7 +55,7 @@ A famous person stands in their own world: trump, biden, obama at the White Hous
 6 to 8 scenes, each covering 1 or 2 lines, every line exactly once, in order. `first` and `last` are line numbers.
 
 - `name`: one lowercase word, unique, and never the same as a cast `id`. It is also the function name and the file name.
-- `set`: a ready-painted setting when one fits, else `custom`. Sets: whitehouse (building and lawn), oval (the Oval Office), keynote (dark hall, giant screen), launchpad (rocket at dusk), lab (AI lab with server racks), trading (trading floor, wall of tickers), office, street (city at sunset), stadium, warehouse (shelves of parcels), mars, campus (glass tech campus), stage (curtains and spotlight), classroom, blueprint (dark engineering grid, for diagrams and code architecture). Use at least three different sets across a film.
+- `set`: a ready-painted setting when one fits, else `custom`. Sets: whitehouse (building and lawn), oval (the Oval Office), keynote (dark hall, giant screen), launchpad (rocket at dusk), lab (AI lab with server racks), trading (trading floor, wall of tickers), office, street (city at sunset), stadium, warehouse (shelves of parcels), mars, campus (glass tech campus), stage (curtains and spotlight), classroom, blueprint (dark engineering grid, for diagrams and code architecture). Use at least three different places across a film. A ready-made set looks the same in every film, so use at most two of them, and `blueprint` in at most one scene; paint the rest yourself as `custom`.
 - `place`: for a `custom` set, the painted background and its palette, at most 14 words. A ready-made set always looks the same and ignores the mood, so pick sets that suit it. A real recognisable setting for this subject, never an abstract gradient or an empty room, and different for neighbouring scenes.
 - `action`: who is on screen, what they do, what number or object appears. One sentence, at most 25 words.
 
