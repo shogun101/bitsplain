@@ -36,7 +36,7 @@ A few minutes later you have `film.mp4` and `poster.png` in a folder of their ow
 
 Two narrators. Pick either.
 
-**Free, on your machine.** No key. One command, once (about 350 MB):
+**Free, on your machine.** No key. Needs Python 3.10 to 3.13. One command, once (about 350 MB):
 
 ```bash
 node ~/.claude/skills/bitsplain/scripts/voice-local.js --install

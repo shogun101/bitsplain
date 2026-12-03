@@ -177,9 +177,11 @@ async function cmdVoice(dir, flags) {
   // no key, or the service failed: the free narrator that runs on this machine (voice-local.js), if it is installed
   if (!T && !flags["no-voice"]) {
     try {
-      const r = await require("./voice-local.js").speakLocal(plan.lines, { out: path.join(dir, "voice.mp3") });
+      const local = require("./voice-local.js");
+      if (local.kokoroReady()) console.log("Narrating with the free local voice. This can take a minute or two.");
+      const r = await local.speakLocal(plan.lines, { out: path.join(dir, "voice.mp3") });
       if (r) { T = Object.assign(build(r.words, plan.lines, r.lineEnds), { voice: true, rate: r.rate }); console.log(`Narrated with the free local voice (${r.engine}, ${r.voice}).`); }
-      else console.log("No ELEVENLABS_API_KEY and no local voice installed; using the estimated timing (captions only).");
+      else console.log(`${key ? "The ElevenLabs key did not work" : "No ELEVENLABS_API_KEY"} and no local voice installed; using the estimated timing (captions only).`);
     } catch (e) { console.log(`The local voice failed (${e && e.message || e}); using the estimated timing (captions only).`); }
   }
   if (!T) { T = Object.assign(estimate(plan.lines), { voice: false, rate: 1 }); try { fs.unlinkSync(path.join(dir, "voice.mp3")); } catch { /* none */ } }
@@ -238,7 +240,8 @@ function loadScenes(dir, plan) {
     const id = ident(s.name), rel = `scenes/${s.name}.js`, file = [path.join(dir, rel), path.join(dir, `scenes/${id}.js`)].find((f) => fs.existsSync(f));
     if (!file) { out[id] = `missing: write ${rel}`; continue; }
     const js = fs.readFileSync(file, "utf8"); src[id] = { js, rel: path.relative(dir, file) };
-    const hit = js.match(BANNED); if (hit) { out[id] = `${src[id].rel} uses "${hit[0]}", which is not available; remove it`; continue; }
+    const bare = js.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (q) => q[0] + q[0]);   // text inside quotes is words, not calls
+    const hit = bare.match(BANNED); if (hit) { out[id] = `${src[id].rel} uses "${hit[0].replace(/[\s"'(.[{]+$/, "")}", which is not available; remove it`; continue; }
     const r = firstFunction(js, id); if (r.err) { out[id] = `${src[id].rel} ${r.err}`; continue; }
     fns[id] = r.fn;
   }
@@ -246,8 +249,8 @@ function loadScenes(dir, plan) {
 }
 
 // ---------- running the film in a vm ----------
-function makeFilm(code, T) {
-  const bad = {}, read = (f) => fs.readFileSync(path.join(KIT, f), "utf8");
+function makeFilm(code, T, nameAt) {
+  const bad = {}, stuck = new Set(), read = (f) => fs.readFileSync(path.join(KIT, f), "utf8");
   const ctx = vm.createContext({ T: JSON.parse(JSON.stringify(T)), Uint8ClampedArray, Uint8Array, Uint32Array, Float32Array, Int32Array, PIXEL_W: W, PIXEL_H: H, __bad: (n, e) => { if (!(n in bad)) bad[n] = e; } });
   // builtins bound once as script constants: a bare Math inside a vm context is looked up through the sandbox on every
   // call, which made drawing several times slower; the objects are the same, so the pixels are too
@@ -255,8 +258,20 @@ function makeFilm(code, T) {
   const buf = vm.runInContext("P.buf", ctx), draw = vm.runInContext("__draw", ctx);
   return {
     bad,
-    // guarded: a scene stuck in a loop is stopped after 5 s
-    safeFrame: (f) => { vm.runInContext(`__draw(${f})`, ctx, { timeout: 5000 }); return Buffer.from(buf.buffer.slice(0)); },
+    // guarded: a scene stuck in a loop is stopped. A first frame can be slow on a busy machine (it paints the backdrop),
+    // so a frame that runs out of time gets one longer try before its scene is reported, by name, as stuck.
+    safeFrame: (f) => {
+      if (nameAt && stuck.has(nameAt(f))) return Buffer.from(buf.buffer.slice(0));   // already reported: do not wait on it again
+      for (const ms of [5000, 20000]) {
+        try { vm.runInContext(`__draw(${f})`, ctx, { timeout: ms }); return Buffer.from(buf.buffer.slice(0)); }
+        catch (e) { if (!/timed out/i.test(String(e && e.message))) throw e; }
+      }
+      const n = nameAt ? nameAt(f) : null;
+      if (n) stuck.add(n);
+      if (n && !(n in bad)) bad[n] = `frame ${f} takes more than 20 seconds to draw; the scene is stuck in a loop or does far too much work per frame`;
+      else if (!n) throw new Error(`frame ${f} takes more than 20 seconds to draw`);
+      return Buffer.from(buf.buffer.slice(0));
+    },
     frame: (f) => { draw(f); return Buffer.from(buf.buffer.slice(0)); },
   };
 }
@@ -322,7 +337,8 @@ function runCheck(dir, only, { sheets = true, quiet = false } = {}) {
   const { fns, src, out: kept } = loadScenes(dir, plan);
   const code = assemble(plan, fns);
   fs.writeFileSync(path.join(dir, "film.code.js"), code);
-  let film; try { film = makeFilm(code, T); } catch (e) { fail(`The assembled film does not run (${e.message}); a scene file has a syntax error, run "node --check" on each scenes/*.js.`); }
+  const sceneAt = (f) => { const l = T.lines.find((x) => f >= x.f0 && f < x.f1) || T.lines[T.lines.length - 1]; const i = plan.scenes.findIndex((x) => l.n >= x.first && l.n <= x.last); return i < 0 ? null : names[i]; };
+  let film; try { film = makeFilm(code, T, sceneAt); } catch (e) { fail(`The assembled film does not run (${e.message}); a scene file has a syntax error, run "node --check" on each scenes/*.js.`); }
 
   const report = {}, warn = {}, ms = {};
   names.forEach((n) => { report[n] = kept[n] ? [kept[n]] : []; warn[n] = []; });
@@ -334,7 +350,9 @@ function runCheck(dir, only, { sheets = true, quiet = false } = {}) {
       const a = film.safeFrame(frameIn(l, 0.3, T)), b = film.safeFrame(frameIn(l, 0.85, T)); moves.push(!sameAction(a, b));
     }
     // timed on a second pass, once every backdrop is cached
-    for (const l of lines) for (const t of [0.3, 0.85]) { const t0 = process.hrtime.bigint(); film.safeFrame(Math.min(T.frames - 1, frameIn(l, t, T) + 1)); const d = Number(process.hrtime.bigint() - t0) / 1e6; slow = Math.max(slow, d); total += d; count++; }
+    // A frame that looks slow is drawn twice more and its best time kept: a busy machine must not fail a scene that is fine.
+    const clock = (fr) => { const t0 = process.hrtime.bigint(); film.safeFrame(fr); return Number(process.hrtime.bigint() - t0) / 1e6; };
+    for (const l of lines) for (const t of [0.3, 0.85]) { const fr = Math.min(T.frames - 1, frameIn(l, t, T) + 1); let d = clock(fr); for (let k = 0; k < 2 && d > SLOW_MS; k++) d = Math.min(d, clock(fr)); slow = Math.max(slow, d); total += d; count++; }
     ms[n] = total / count;
     if (film.bad[n] && !kept[n]) report[n].push(`throws: ${film.bad[n]}`);
     if (slow > SLOW_MS && !film.bad[n]) report[n].push(`it takes ${Math.round(slow)} ms to draw a frame here, far too slow: paint fixed things inside P.backdrop and use fewer P.shape calls`);
@@ -471,6 +489,9 @@ async function cmdRender(dir, flags) {
   let segs = [];
   try {
     const { T, code, film, failed, report, sound } = runCheck(dir, null, { sheets: false });
+    // a scene that never finishes a frame would hang the render, so it stops here
+    const hung = Object.keys(film.bad).filter((n) => /more than 20 seconds/.test(film.bad[n]));
+    if (hung.length) fail(`Not rendering: ${hung.join(", ")} never finishes drawing a frame (stuck in a loop). Fix ${hung.length > 1 ? "them" : "it"} and render again.`);
     const t0 = Date.now();
     segs = startSegments(code, T, !!flags.plain, jobs, tmp);
     // the mix is measured once, then lifted to -14 LUFS as a whole, so the voice-to-sound balance is untouched
