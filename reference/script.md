@@ -57,7 +57,7 @@ A famous person stands in their own world: trump, biden, obama at the White Hous
 - `name`: one lowercase word, unique, and never the same as a cast `id`. It is also the function name and the file name.
 - `set`: a ready-painted setting when one fits, else `custom`. Sets: whitehouse (building and lawn), oval (the Oval Office), keynote (dark hall, giant screen), launchpad (rocket at dusk), lab (AI lab with server racks), trading (trading floor, wall of tickers), office, street (city at sunset), stadium, warehouse (shelves of parcels), mars, campus (glass tech campus), stage (curtains and spotlight), classroom, blueprint (dark engineering grid, for diagrams and code architecture). Use at least three different places across a film. A ready-made set looks the same in every film, so use at most two of them, and `blueprint` in at most one scene; paint the rest yourself as `custom`.
 - `place`: for a `custom` set, the painted background and its palette, at most 14 words. A ready-made set always looks the same and ignores the mood, so pick sets that suit it. A real recognisable setting for this subject, never an abstract gradient or an empty room, and different for neighbouring scenes.
-- `action`: who is on screen, what they do, what number or object appears. One sentence, at most 25 words.
+- `action`: who is on screen, how they arrive, and the scene's one big moment (the second where something takes over the frame). Write a happening, not a pose: "the vault door swells until it fills the wall and slams", not "a vault stands in a room". One or two sentences, at most 35 words.
 
 ## Sound (`cues`)
 
