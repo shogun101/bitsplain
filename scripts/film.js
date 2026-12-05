@@ -313,6 +313,8 @@ function makeFilm(code, T, nameAt) {
   const buf = vm.runInContext("P.buf", ctx), draw = vm.runInContext("__draw", ctx);
   return {
     bad,
+    // what the kit had to do to the words of the frame drawn last: labels left out, cut by the edge, too small to read
+    faults: () => JSON.parse(vm.runInContext("JSON.stringify(P.labelFaults())", ctx)),
     // guarded: a scene stuck in a loop is stopped. A first frame can be slow on a busy machine (it paints the backdrop),
     // so a frame that runs out of time gets one longer try before its scene is reported, by name, as stuck.
     safeFrame: (f) => {
@@ -401,8 +403,11 @@ function runCheck(dir, only, { sheets = true, quiet = false } = {}) {
     const n = names[i]; if (target && n !== target) continue;
     const lines = T.lines.filter((l) => l.n >= s.first && l.n <= s.last), moves = [];
     let slow = 0, total = 0, count = 0;
+    const words = { dropped: 0, cut: 0, tiny: 0 };
     for (const l of lines) {
-      const a = film.safeFrame(frameIn(l, 0.3, T)), b = film.safeFrame(frameIn(l, 0.85, T)); moves.push(!sameAction(a, b));
+      const a = film.safeFrame(frameIn(l, 0.3, T)); let q = film.faults(); for (const k in words) words[k] += q[k];
+      const b = film.safeFrame(frameIn(l, 0.85, T)); q = film.faults(); for (const k in words) words[k] += q[k];
+      moves.push(!sameAction(a, b));
     }
     // timed on a second pass, once every backdrop is cached
     // A frame that looks slow is drawn twice more and its best time kept: a busy machine must not fail a scene that is fine.
@@ -411,6 +416,8 @@ function runCheck(dir, only, { sheets = true, quiet = false } = {}) {
     ms[n] = total / count;
     if (film.bad[n] && !kept[n]) report[n].push(`throws: ${film.bad[n]}`);
     if (slow > SLOW_MS && !film.bad[n]) report[n].push(`it takes ${Math.round(slow)} ms to draw a frame here, far too slow: paint fixed things inside P.backdrop and use fewer P.shape calls`);
+    const mess = [words.dropped && "labels are written on top of each other", words.cut && "a label runs off the edge of the 360 wide frame", words.tiny && "long text at size 1 is too small to read"].filter(Boolean);
+    if (mess.length && !film.bad[n]) report[n].push(`the words in the picture are a mess: ${mess.join("; ")}. Write fewer, shorter labels at size 2 or more, at least 30 apart vertically, and keep each inside x 10 to 350`);
     if (!kept[n] && !film.bad[n] && !moves.some(Boolean)) warn[n].push("nothing moves: frames at 0.3 and 0.85 of every line are identical below y = 110");
     // at(n, "word") calls whose word is not in line n, or whose line belongs to another scene
     if (src[n]) for (const m of src[n].js.matchAll(/\bat\(\s*(\d+)\s*,\s*(["'`])(.*?)\2/g)) {

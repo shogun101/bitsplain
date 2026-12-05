@@ -96,6 +96,10 @@
   // Capitals by default. { mono: true } draws the words as written (lowercase, $ > _ { } and the like) for file names and shell lines:
   // label(x, y, "$ ollama serve", { size: 2, mono: true })
   const labels = new Map();
+  // Words already written in this frame. A label that would land on another is moved one row down or up; if there is no free row a small
+  // one is left out. Nothing a scene writes can print two labels on top of each other. faults counts what a check should send back.
+  const placed = [], faults = { dropped: 0, cut: 0, tiny: 0 };
+  const begin0 = P.begin; P.begin = () => { begin0(); placed.length = 0; faults.dropped = 0; faults.cut = 0; faults.tiny = 0; };
   const hiKey = (w) => String(w).toUpperCase().replace(/[^A-Z0-9:]/g, "");
   function label(x, y, str, o) {
     o = o || {}; const size = o.size || 2, out = o.outline === undefined ? "#1b1030" : o.outline, mono = !!o.mono, words = (mono ? String(str) : String(str).toUpperCase()).split(" ");
@@ -113,7 +117,18 @@
       if (labels.size > 400) labels.clear();
       labels.set(key, bm);
     }
-    const x0 = Math.round(o.align === "left" ? x : o.align === "right" ? x - bm.tw : x - bm.tw / 2) - bm.t, y0 = Math.round(y) - bm.t;
+    const x0 = Math.round(o.align === "left" ? x : o.align === "right" ? x - bm.tw : x - bm.tw / 2) - bm.t; let y0 = Math.round(y) - bm.t;
+    if (!o.free && !(o.alpha !== undefined && o.alpha < 0.3)) {
+      const hits = (yy) => placed.some((b) => !(b.key === key && b.x0 === x0 && b.y0 === yy) && x0 < b.x0 + b.w - 2 && x0 + bm.w > b.x0 + 2 && yy < b.y0 + b.h - 2 && yy + bm.h > b.y0 + 2);
+      if (hits(y0)) {
+        const row = [1, -1, 2, -2].map((k) => y0 + k * (bm.h + 1)).find((yy) => yy >= 100 && yy + bm.h <= P.H - 8 && !hits(yy));
+        if (row !== undefined) y0 = row; else { faults.dropped++; if (size <= 2) return; }
+      }
+      const mid = x0 + bm.w / 2;
+      if (mid > 0 && mid < P.W && (x0 < -bm.w * 0.2 || x0 + bm.w > P.W + bm.w * 0.2)) faults.cut++;
+      if (size < 2 && !o.kit && String(str).length > 12) faults.tiny++;
+      placed.push({ key, x0, y0, w: bm.w, h: bm.h });
+    }
     for (let i = 0; i < bm.cells.length; i++) { const c = bm.cells[i]; P.put(x0 + c[0], y0 + c[1], c[2], o.alpha); }
   }
   // dissolve(p): a blocky pixel dissolve. With p from 0 to 1, more and more 4 x 4 blocks pass the mask.
@@ -192,7 +207,7 @@
     if (st === "cap" || o.hat) { const hr = o.hat || RAMP.red; shape(S.both(S.ellipse(hx, hy - 12 * s, 44 * s, 34 * s), S.box(hx, hy - 36 * s, 60 * s, 20 * s, 6 * s)), { ramp: hr, round: 12 * s }); shape(S.box(hx + (look || 1) * 30 * s, hy - 19 * s, 22 * s, 4 * s, 3 * s), { ramp: hr, round: 4 * s }); }
     if (o.beard) shape(S.both(S.ellipse(hx, hy + 2 * s, 41 * s, 37 * s), S.box(hx + look * 3 * s, hy + 31 * s, 34 * s, 13 * s, 8 * s)), { ramp: o.beard, round: 10 * s, ow: 1.5 });
     face(hx + look * 5 * s, hy + 7 * s, { s: s * 0.95, f: f + cx, eyes: o.eyes, mouth: o.mouth, brows: o.brows || "soft", look: [look, o.lookY || 0], lid: skin[2] });
-    if (o.tag && o.tag !== true && s >= 0.3) label(Math.round(P.sx(cx)), Math.round(P.sy(fy + 14 * s)), o.tag, { size: 1, color: "#ffffff" });
+    if (o.tag && o.tag !== true && s >= 0.3) label(Math.round(P.sx(cx)), Math.round(P.sy(fy + 14 * s)), o.tag, { size: 1, color: "#ffffff", kit: true });
     P.rect(hx + look * 5 * s - 1, hy + 13 * s, 3 * s, 2 * s, skin[0], 0.8);                                         // nose
     if (o.glasses) { const gx = hx + look * 5 * s, gy = hy + 6 * s; for (const sd of [-1, 1]) { P.frame(gx + sd * 16.5 * s - 12 * s, gy - 11 * s, 24 * s, 21 * s, ink); P.frame(gx + sd * 16.5 * s - 11 * s, gy - 10 * s, 22 * s, 19 * s, ink); P.rect(gx + sd * 28 * s - (sd < 0 ? 10 * s : 0), gy - 4 * s, 10 * s, 2 * s, ink); } P.rect(gx - 5 * s, gy - 3 * s, 10 * s, 2 * s, ink); }
     if (o.sweat) shape(S.ellipse(hx + 38 * s, hy - 16 * s + ((f * 0.8) % 14), 4 * s, 6 * s), { ramp: ["#5aa7ff", "#bfe2ff"], round: 3, ow: 1.5 });
@@ -325,12 +340,12 @@
   function play(f, T, scenes, plan, hi) {
     let n = 1; for (let i = 1; i <= T.lines.length; i++) if (f >= P.L(i).f0) n = i;
     const id = plan[Math.min(n, plan.length) - 1], prev = n > 1 ? plan[Math.min(n - 1, plan.length) - 1] : id, since = f - P.L(n).f0;
-    if (id !== prev && since < 8) { scenes[prev](f - P.L(n - 1).f0, n - 1); P.camera(P.W / 2, P.H / 2, 1); dissolve((since + 1) / 8); }
+    if (id !== prev && since < 8) { scenes[prev](f - P.L(n - 1).f0, n - 1); P.camera(P.W / 2, P.H / 2, 1); dissolve((since + 1) / 8); placed.length = 0; }
     scenes[id](since, n);
     P.mask(null); P.camera(P.W / 2, P.H / 2, 1);
     if (f > T.frames - 10) P.fade(((f - (T.frames - 10)) / 10) * 0.55, "#000000");
     let cap = null; for (const l of T.lines) for (const c of l.caps || []) if (f >= c.f0 && f < c.f1) cap = c;
-    if (cap) { const t = cap.text.replace(/[.,]/g, ""), size = t.length > 17 ? 2 : 3, k = Math.min(1, (f - cap.f0 + 1) / 3); label(P.W / 2, 70 - (1 - k) * 6, t, { size, hi: hi || [] }); }
+    if (cap) { const t = cap.text.replace(/[.,]/g, ""), size = t.length > 17 ? 2 : 3, k = Math.min(1, (f - cap.f0 + 1) / 3); label(P.W / 2, 70 - (1 - k) * 6, t, { size, hi: hi || [], free: true }); }
   }
-  Object.assign(P, { S, shape, spot, face, label, wl, dissolve, RAMP, person, thing, robot, sparks, play, creature, KINDS, celeb, FAMOUS });
+  Object.assign(P, { labelFaults: () => Object.assign({}, faults), S, shape, spot, face, label, wl, dissolve, RAMP, person, thing, robot, sparks, play, creature, KINDS, celeb, FAMOUS });
 })(typeof window !== "undefined" ? window : globalThis);
